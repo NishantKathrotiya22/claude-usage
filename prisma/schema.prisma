@@ -1,0 +1,94 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+/// A physical developer machine running the monitoring agent.
+model Device {
+  id               String   @id @default(uuid())
+  /// stable agent-generated id (never changes)
+  deviceId         String   @unique
+  hostname         String
+  username         String
+  platform         String
+  arch             String
+  osRelease        String
+  agentVersion     String
+  /// non-reversible fingerprint of the OAuth credential (device↔token mapping)
+  tokenFingerprint String?
+  createdAt        DateTime @default(now())
+  lastSeen         DateTime @default(now())
+
+  sessions   Session[]
+  usageStats UsageStat[]
+  usageDaily UsageDaily[]
+
+  @@index([tokenFingerprint])
+  @@map("devices")
+}
+
+/// A Claude Code session observed in the logs.
+model Session {
+  id            String    @id @default(uuid())
+  device        Device    @relation(fields: [deviceId], references: [id], onDelete: Cascade)
+  deviceId      String
+  /// Claude Code sessionId (uuid from the jsonl filename / entries)
+  sessionId     String
+  cwd           String?
+  gitBranch     String?
+  project       String?
+  clientVersion String?
+  messageCount  Int       @default(0)
+  startedAt     DateTime?
+  lastSeen      DateTime?
+
+  @@unique([deviceId, sessionId])
+  @@index([deviceId])
+  @@map("sessions")
+}
+
+/// Cumulative usage per device per model. The agent sends deltas; we add them.
+model UsageStat {
+  id                  String   @id @default(uuid())
+  device              Device   @relation(fields: [deviceId], references: [id], onDelete: Cascade)
+  deviceId            String
+  model               String
+  /// opus | sonnet | other
+  family              String
+  messageCount        Int      @default(0)
+  inputTokens         BigInt   @default(0)
+  outputTokens        BigInt   @default(0)
+  cacheCreationTokens BigInt   @default(0)
+  cacheReadTokens     BigInt   @default(0)
+  lastUpdated         DateTime @updatedAt
+
+  @@unique([deviceId, model])
+  @@index([deviceId])
+  @@index([family])
+  @@map("usage_stats")
+}
+
+/// Per-day, per-model usage — additive deltas. Powers "today / this week".
+model UsageDaily {
+  id                  String   @id @default(uuid())
+  device              Device   @relation(fields: [deviceId], references: [id], onDelete: Cascade)
+  deviceId            String
+  /// UTC calendar day
+  date                DateTime @db.Date
+  model               String
+  family              String
+  messageCount        Int      @default(0)
+  inputTokens         BigInt   @default(0)
+  outputTokens        BigInt   @default(0)
+  cacheCreationTokens BigInt   @default(0)
+  cacheReadTokens     BigInt   @default(0)
+
+  @@unique([deviceId, date, model])
+  @@index([date])
+  @@index([family, date])
+  @@map("usage_daily")
+}
